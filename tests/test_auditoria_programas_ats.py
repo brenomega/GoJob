@@ -174,6 +174,13 @@ def incidencias(ids_por_rota, recortes):
     return resultado
 
 
+def frases_markdown(texto):
+    texto = re.sub(r"\[([^\]\n]+)\]\([^)\n]+\)", r"\1", texto)
+    texto = texto.replace("`", "").replace("**", "")
+    frases = re.split(r"(?<=[.!?;])\s+|\n\s*\n", texto.casefold())
+    return [" ".join(frase.split()) for frase in frases]
+
+
 class AuditoriaProgramasATS(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -283,6 +290,130 @@ class AuditoriaProgramasATS(unittest.TestCase):
         self.assertEqual(len(secoes), 1, titulo)
         return secoes[0]
 
+    def test_matriz_documenta_lacunas_por_fonte_e_custo_da_proxima_medicao(self):
+        titulo = "## Lacunas e custo de manutenção"
+        cabecalho, linhas = self.ler_tabela_markdown(titulo)
+        self.assertEqual(len(cabecalho), 3, titulo)
+        por_fonte = {fonte: (lacuna, medicao) for fonte, lacuna, medicao in linhas}
+        self.assertEqual(len(por_fonte), len(linhas), "fonte repetida na matriz de lacunas")
+
+        # A base 0.1.1 registra as falhas do legado. As demais linhas precisam
+        # distinguir lacunas de listagem e de detalhe e explicitar como medi-las.
+        oraculos = {
+            "Gupy direta e MCP": (
+                (r"\b404 (?:na|da) direta\b", r"\bcoletas com resultado no mcp\b"),
+                ("paginação", "vazia"),
+            ),
+            "CIEE, Vagas.com e Freehire": (
+                ("CIEE", "4/4 falhas", "247 rejeições"), ("ID", "adaptador existente"),
+            ),
+            "99jobs, Cia de Talentos e Eureca": (
+                ("/jobs/", "redirecionou"), ("índices", "monitor"),
+            ),
+            "Greenhouse e Lever": (
+                ("detalhe por ID", "sem coletor de listagens"), ("paginação", "termos"),
+            ),
+            "Ashby, SmartRecruiters e Workday": (
+                ("não verificou", "fora da sondagem"), ("rendimento", "condições de acesso"),
+            ),
+            "Domínios próprios, universidades e editais": (
+                ("Blip", "Quantum", "AgeRio", "summer"), ("coletor de páginas existente", "ID"),
+            ),
+        }
+        for fonte, (fatos, criterios) in oraculos.items():
+            with self.subTest(fonte=fonte):
+                self.assertIn(fonte, por_fonte)
+                lacuna, medicao = por_fonte[fonte]
+                for fato in fatos:
+                    self.assertRegex(lacuna.casefold(), fato.casefold())
+                for criterio in criterios:
+                    self.assertIn(criterio.casefold(), medicao.casefold())
+
+    def test_limites_distinguem_presenca_publica_de_afericao_operacional(self):
+        frases = frases_markdown(self.relatorio)
+        oraculos = {
+            "as duas listagens sem resposta":
+                r"\blistagens\b.*\bgreenhouse\b.*\blever\b.*\bfalharam\b.*\bdns\b",
+            "aferição das APIs bloqueada sem resposta HTTP":
+                r"\baferição ao vivo\b.*\bapis\b.*\bblocked\b.*\bsem respostas? http\b",
+            "retorno e recall bloqueados sem captura por ID":
+                r"\bretorno e (?:o )?recall por (?:adaptador|coletor)\b.*"
+                r"\bblocked\b.*\bsem capturas?\b.*\breconciliad\w+ por id\b",
+            "tabela limitada à presença pública na amostra":
+                r"\btabela\b.*\b(?:apenas|somente) presença pública por rota\b.*\bamostra\b",
+        }
+        for limite, oraculo in oraculos.items():
+            with self.subTest(limite=limite):
+                self.assertTrue(any(re.search(oraculo, frase) for frase in frases), limite)
+
+        medicao = r"\b(?:recall|retorno|rendimento) por (?:adaptador|coletor)\b|\baferição ao vivo\b"
+        confirmacao = (
+            r"\b(?:(não)\s+)?(?:foi|foram|está|estão|ficou|ficaram)\s+"
+            r"(?:medid|aferid|comprovad|validad|confirmad|verificad)[oa]s?\b"
+        )
+        for frase in frases:
+            if re.search(medicao, frase):
+                for afirmacao in re.finditer(confirmacao, frase):
+                    self.assertIsNotNone(afirmacao[1], frase)
+
+    def test_conclusoes_limitam_cobertura_a_amostra(self):
+        resumo = frases_markdown(self.relatorio.split("\n## ", 1)[0])
+        self.assertTrue(
+            any(re.search(r"\b(?:totais|resultados|contagens|incidências)\b.*\bamostra\b", frase)
+                for frase in resumo),
+            "O resumo deve delimitar os resultados à amostra observada",
+        )
+
+        # A conclusão pode citar 100% ao negar uma promessa ou ao medir a própria amostra.
+        alcance_total = re.compile(
+            r"\b(?:"
+            r"100\s*%\s+(?:do mercado|das (?:vagas|ofertas|oportunidades))\b"
+            r"|cobertura\s+(?:integral|total|completa)\s+do mercado\b"
+            r"|todo\s+o\s+mercado\b"
+            r"|cobertura\s+(?:de|do)\s+mercado\s+(?:é de\s+)?100\s*%"
+            r"|(?:cobre|abrange|mapeia|garante)\s+todas as (?:vagas|ofertas|oportunidades)\b"
+            r")"
+        )
+        for frase in frases_markdown(self.relatorio):
+            for total in alcance_total.finditer(frase):
+                antes, depois = frase[:total.start()], frase[total.end():]
+                antes = re.split(r"\b(?:mas|porém|contudo)\b", antes)[-1]
+                negado = re.search(r"\bnão\b|\bsem (?:prometer|promessa)\b", antes)
+                negado = negado or re.match(r"\s+não\b", depois)
+                na_amostra = "mercado" not in total[0] and re.search(
+                    r"^[^,;]*\b(?:da|desta|na|nesta) amostra\b", depois
+                )
+                self.assertTrue(negado or na_amostra, frase)
+
+    def test_resumo_distingue_presenca_da_blip_de_exclusividade_da_rota(self):
+        resumo = frases_markdown(self.relatorio.split("\n## ", 1)[0])
+        presenca = r"\bcampanha\b.*\b(?:confirma|comprova) a presença\b.*\bempregador\b"
+        self.assertTrue(
+            any(re.search(presenca, frase) for frase in resumo),
+            "O resumo deve registrar a presença da campanha na rota Empregador",
+        )
+        exclusividade = (
+            r"\bexclusiv\w+\b|\b(?:apenas|só|somente)\s+(?:a rota|o empregador)\b"
+            r"|\búnica rota\b"
+        )
+        certeza = (
+            r"\b(?:(não)\s+)?(?:é|foi|está)\s+(?:exclusiv[oa]|a única rota)\b"
+            r"|\bexclusividade\b[^,;]*?(?:(não)\s+)?(?:foi|está) confirmada\b"
+        )
+        ressalvas = []
+        for frase in resumo:
+            if not re.search(r"\b(?:empregador|blip|ada)\b", frase):
+                continue
+            if re.search(exclusividade, frase):
+                for afirmacao in re.finditer(certeza, frase):
+                    self.assertTrue(any(afirmacao.groups()), frase)
+                self.assertRegex(
+                    frase, r"\bem aberto\b|\b(?:pendente|indeterminad|condicionad)\w*\b"
+                    r"|\bnão (?:confirmad\w+|se sabe)\b",
+                )
+                ressalvas.append(frase)
+        self.assertRegex(" ".join(ressalvas), r"\b(?:card|ada)\b")
+
     def test_card_da_ada_permanece_como_evidencia_complementar_da_blip(self):
         # Na revalidação de 28/11, o índice mostrou o nome do programa sem
         # confirmar o destino do card para a edição de 2027.
@@ -369,7 +500,7 @@ class AuditoriaProgramasATS(unittest.TestCase):
             "https://visagio.gupy.io/jobs/12615681",
         )
 
-    def ler_tabela_de_incidencias(self, titulo):
+    def ler_tabela_markdown(self, titulo):
         secao = self.secao_do_relatorio(titulo)
         linhas = [
             [celula.strip() for celula in linha.strip().strip("|").split("|")]
@@ -379,9 +510,14 @@ class AuditoriaProgramasATS(unittest.TestCase):
         cabecalho, separador, *dados = linhas
         self.assertEqual(len(separador), len(cabecalho), titulo)
         self.assertRegex(" ".join(separador), r"^(?::?-+:?)(?: :?-+:?)*$")
+        for linha in dados:
+            self.assertEqual(len(linha), len(cabecalho), linha[0])
+        return cabecalho, dados
+
+    def ler_tabela_de_incidencias(self, titulo):
+        cabecalho, dados = self.ler_tabela_markdown(titulo)
         tabela = []
         for nome, *colunas in dados:
-            self.assertEqual(len(colunas), len(cabecalho) - 1, nome)
             for celula in colunas:
                 self.assertRegex(celula, r"^\d+\s*/\s*\d+\s*/\s*\d+$", nome)
             tabela.append((nome, [tuple(map(int, celula.split("/"))) for celula in colunas]))
