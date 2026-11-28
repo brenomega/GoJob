@@ -5,11 +5,13 @@ import re
 import unittest
 from datetime import date
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 
 DOCS = Path(__file__).resolve().parents[1] / "docs"
 CORTE = date(2026, 11, 26)
+BLIP = "blip-tech-ai-2027"
+PORTAL_ADA = "https://ada.tech/talentos"
 ROTAS = {
     "Famílias do legado": "fonte_legado",
     "Outros ATS e portais de seleção": "fonte_outro_ats",
@@ -21,25 +23,61 @@ ROTAS = {
 # sobrepostos, para detectar trocas de rótulo que preservem os totais.
 RECORTE_TI = {
     "infnet-12397235", "petros-12891329", "tim-stem-2026", "icatu-2027-1",
-    "sezzle-7541130003", "blip-tech-ai-2027", "quantum-estagio-produtos",
+    "sezzle-7541130003", BLIP, "quantum-estagio-produtos",
 }
 VIGENTES = {
     "icatu-2027-1": ("RJ", "HIBRIDA", "2026-11-30"),
     "petros-12891329": ("RJ", "HIBRIDA", "2026-12-02"),
-    "blip-tech-ai-2027": ("REMOTO_BR", "REMOTA", "2026-11-30"),
+    BLIP: ("REMOTO_BR", "REMOTA", "2026-11-30"),
 }
 EDICOES_VERAO = {
     "prio-summer-2027", "opportunity-summer-2027", "btg-ferias-2027-01",
     "visagio-summer-2027", "moove-summer-2027", "napratica-6098153004",
 }
-# O edital Tech.AI identifica a campanha Blip. O blog Icatu e a 99jobs
-# identificam a mesma edição. Os anúncios Gupy distinguem Petros, TIM, PRIO
-# regular, PRIO verão e Opportunity. O IAG liga ao formulário da Quantum.
-# Os editais identificam a vaga 4 da AgeRio e a vaga 326670 do Banco
-# Central, também listada na Super Estágios.
-# Visagio e Moove ligam aos anúncios de suas respectivas edições de verão.
+# Identidades das publicações primárias desta rodada, obtidas pelos IDs das
+# ofertas e pelos links das campanhas e editais. Os controles têm identidade
+# própria. O vínculo da Super Estágios com o edital do BCB usa o ID 326670.
 PUBLICACOES_VERIFICADAS = {
-    "blip-tech-ai-2027": {
+    "adimax-6299518": {
+        "fonte_legado": "https://portal.ciee.org.br/quero-uma-vaga?codigoVaga=6299518",
+    },
+    "norsul-12924593": {
+        "fonte_legado": "https://norsul.gupy.io/jobs/12924593",
+    },
+    "infnet-12397235": {
+        "fonte_legado": "https://estagio-tech-infnet.gupy.io/jobs/12397235",
+    },
+    "gaudium-12884181": {
+        "fonte_legado": "https://gaudium.gupy.io/jobs/12884181",
+    },
+    "ccee-12665402": {
+        "fonte_legado": "https://ccee.gupy.io/jobs/12665402",
+    },
+    "tenda-estagio-2027": {
+        "fonte_legado": "https://www.ciadetalentos.com.br/estagioconstrutoratenda",
+    },
+    "globo-estagiar": {
+        "fonte_legado": "https://www.ciadetalentos.com.br/globoestagiar",
+    },
+    "bradesco-estagio-2026": {
+        "fonte_legado": "https://estagiobradesco2026.eureca.me",
+    },
+    "zippi-estagio-banco": {
+        "fonte_outro_ats": "https://jobs.lever.co/zippi/8a2b211c-4b0a-490d-a155-92384ce0f09d",
+    },
+    "ifood-challenge-8935224002": {
+        "fonte_outro_ats": "https://job-boards.greenhouse.io/ifoodcampanhas/jobs/8935224002",
+    },
+    "stone-summer-8014402003": {
+        "fonte_outro_ats": "https://job-boards.greenhouse.io/programaestferias/jobs/8014402003",
+    },
+    "btg-ferias-2027-01": {
+        "fonte_empregador": "https://conteudo.btgpactual.com/estagio-de-ferias",
+    },
+    "napratica-6098153004": {
+        "fonte_outro_ats": "https://job-boards.greenhouse.io/napratica/jobs/6098153004",
+    },
+    BLIP: {
         "fonte_empregador": "https://estagio.blip.ai",
     },
     "icatu-2027-1": {
@@ -95,11 +133,45 @@ PUBLICACOES_VERIFICADAS = {
         "fonte_empregador": "https://summerjobmoovelub.com",
     },
 }
+RECORTES = {
+    "casos observados": PUBLICACOES_VERIFICADAS.keys() - {"adimax-6299518"},
+    "casos do recorte TI + geografia": RECORTE_TI,
+    "com janela vigente": VIGENTES.keys(),
+}
 
 
 def identidade_da_url(url):
-    # Nas publicações verificadas, a identidade está no domínio e no caminho.
-    return urlsplit(url)._replace(query="", fragment="").geturl().rstrip("/")
+    partes = urlsplit(url)
+    dominio = partes.hostname or ""
+    rastreamento = {"jobs.lever.co": "source"}.get(dominio)
+    if dominio.endswith(".gupy.io"):
+        rastreamento = "jobBoardSource"
+    # O CIEE usa codigoVaga na query como identificador da publicação.
+    parametros = sorted(
+        (nome, valor) for nome, valor in parse_qsl(partes.query, keep_blank_values=True)
+        if nome != rastreamento and not nome.startswith("utm_")
+    )
+    return partes._replace(
+        path=partes.path.rstrip("/"), query=urlencode(parametros), fragment=""
+    ).geturl()
+
+
+def incidencias(ids_por_rota, recortes):
+    resultado = {}
+    for descricao, ids in recortes.items():
+        por_rota = {rota: ids & publicacoes for rota, publicacoes in ids_por_rota.items()}
+        anteriores = set()
+        metricas = {}
+        for rota, visiveis in por_rota.items():
+            outras = set().union(*(
+                publicacoes for nome, publicacoes in por_rota.items() if nome != rota
+            ))
+            metricas[rota] = (
+                len(visiveis), len(visiveis - anteriores), len(visiveis - outras)
+            )
+            anteriores.update(visiveis)
+        resultado[descricao] = metricas
+    return resultado
 
 
 class AuditoriaProgramasATS(unittest.TestCase):
@@ -158,6 +230,14 @@ class AuditoriaProgramasATS(unittest.TestCase):
         casos = {
             "norsul-12924593": {"area": "FORA_TI"},
             "adimax-6299518": {"area": "FORA_TI"},
+            "infnet-12397235": {
+                "tipo": "ESTAGIO", "area": "TI", "geografia": "RJ",
+                "modalidade": "PRESENCIAL_INICIAL", "situacao": "INDETERMINADA",
+            },
+            "napratica-6098153004": {
+                "area": "TI", "geografia": "FORA_ESCOPO", "modalidade": "INDETERMINADA",
+                "situacao": "INDETERMINADA",
+            },
             "agerio-2026-1-4": {
                 "area": "TI", "geografia": "INDETERMINADA", "modalidade": "INDETERMINADA",
                 "situacao": "ENCERRADA", "prazo_inscricao": "2026-03-18",
@@ -189,27 +269,49 @@ class AuditoriaProgramasATS(unittest.TestCase):
             }
             for linha in self.linhas
         }
+        self.assertEqual(fontes_por_id.keys(), PUBLICACOES_VERIFICADAS.keys())
         for id_vaga, fontes_esperadas in PUBLICACOES_VERIFICADAS.items():
             with self.subTest(id=id_vaga):
                 self.assertEqual(fontes_por_id[id_vaga], fontes_esperadas)
-                urls_esperadas = set(fontes_esperadas.values())
-                ids_com_as_fontes = {
-                    outro_id for outro_id, fontes in fontes_por_id.items()
-                    if urls_esperadas.intersection(fontes.values())
-                }
-                self.assertEqual(
-                    ids_com_as_fontes, {id_vaga}, "publicação atribuída a mais de um ID"
-                )
+
+    def secao_do_relatorio(self, titulo):
+        secoes = re.findall(
+            rf"^{re.escape(titulo)}[ \t]*$\n(.*?)(?=^#{{1,6}} |\Z)",
+            self.relatorio,
+            re.MULTILINE | re.DOTALL,
+        )
+        self.assertEqual(len(secoes), 1, titulo)
+        return secoes[0]
 
     def test_card_da_ada_permanece_como_evidencia_complementar_da_blip(self):
         # Na revalidação de 28/11, o índice mostrou o nome do programa sem
         # confirmar o destino do card para a edição de 2027.
-        blip = self.por_id["blip-tech-ai-2027"]
+        blip = self.por_id[BLIP]
         links = {
             identidade_da_url(url.strip())
             for url in blip["evidencia_complementar"].split("|")
         }
-        self.assertIn("https://ada.tech/talentos", links)
+        self.assertIn(PORTAL_ADA, links)
+        self.assertRegex(blip["evidencia"], r"destino do card[^.]*\bindeterminados?\b")
+
+        ressalva = self.secao_do_relatorio("### Blip e Ada na revalidação de 28/11/2026")
+        self.assertIn(f"]({PORTAL_ADA})", ressalva)
+        self.assertIn(f"`{BLIP}`", ressalva)
+        self.assertRegex(ressalva, r"\bcard\b[^.\n]*\bdestino indeterminado\b")
+        self.assertRegex(ressalva, r"\bexclusividade\b[^.\n]*\bpendente\b")
+
+    def test_cenario_da_ada_exige_identidade_e_presenca_no_corte(self):
+        condicional = self.secao_do_relatorio("### Cenário condicional da Ada")
+        self.assertRegex(
+            condicional,
+            r"vincule o card à campanha `estagio\.blip\.ai` ou ao identificador"
+            r" de inscrição `estagio-ia-first-blip`[^.\n]*\bpresença do card em 26/11\b",
+        )
+        self.assertRegex(
+            condicional,
+            rf"Se o vínculo e a data forem confirmados, [^.\n]*`{BLIP}`[^.\n]*"
+            r"Outros ATS e portais de seleção[^.\n]*mesmo ID em Empregador",
+        )
 
     def test_vagas_com_preserva_ids_e_datas_da_evidencia_complementar(self):
         revalidacao = re.search(
@@ -267,36 +369,60 @@ class AuditoriaProgramasATS(unittest.TestCase):
             "https://visagio.gupy.io/jobs/12615681",
         )
 
-    def test_tabela_publicada_reconcilia_incidencias_de_cada_rota(self):
-        tabela = {}
-        denominadores = None
-        for linha in self.relatorio.splitlines():
-            if not linha.startswith("|"):
-                continue
-            nome, *colunas = [celula.strip() for celula in linha.strip("|").split("|")]
-            if nome == "Rota":
-                denominadores = [int(re.match(r"\d+", celula).group()) for celula in colunas]
-            if nome in ROTAS:
-                self.assertNotIn(nome, tabela, "rota repetida na tabela")
-                tabela[nome] = [tuple(int(valor) for valor in celula.split("/")) for celula in colunas]
+    def ler_tabela_de_incidencias(self, titulo):
+        secao = self.secao_do_relatorio(titulo)
+        linhas = [
+            [celula.strip() for celula in linha.strip().strip("|").split("|")]
+            for linha in secao.splitlines() if linha.lstrip().startswith("|")
+        ]
+        self.assertGreaterEqual(len(linhas), 3, titulo)
+        cabecalho, separador, *dados = linhas
+        self.assertEqual(len(separador), len(cabecalho), titulo)
+        self.assertRegex(" ".join(separador), r"^(?::?-+:?)(?: :?-+:?)*$")
+        tabela = []
+        for nome, *colunas in dados:
+            self.assertEqual(len(colunas), len(cabecalho) - 1, nome)
+            for celula in colunas:
+                self.assertRegex(celula, r"^\d+\s*/\s*\d+\s*/\s*\d+$", nome)
+            tabela.append((nome, [tuple(map(int, celula.split("/"))) for celula in colunas]))
+        return cabecalho, tabela
 
-        recortes = (self.publicas, self.recorte, self.vigentes)
-        self.assertEqual(denominadores, [len(recorte) for recorte in recortes])
-        self.assertEqual(tabela.keys(), ROTAS.keys())
-        self.assertEqual(tabela["Famílias do legado"][0], (14, 14, 11))
-        self.assertEqual(tabela["Empregador"][0], (7, 3, 2))
-        for rota, colunas in tabela.items():
-            self.assertEqual(len(colunas), len(recortes), rota)
-        for indice, recorte in enumerate(recortes):
-            ids_por_rota = {
-                rota: {linha["id"] for linha in recorte if linha[ROTAS[rota]]}
-                for rota in tabela
+    def test_tabelas_recalculam_incidencias_das_rotas_confirmadas_e_do_cenario_ada(self):
+        cabecalho, confirmadas = self.ler_tabela_de_incidencias("## Retorno marginal observado")
+        ordem = [rota for rota, _ in confirmadas]
+        self.assertCountEqual(ordem, ROTAS)
+        ids_por_rota = {
+            rota: {
+                id_vaga for id_vaga, fontes in PUBLICACOES_VERIFICADAS.items()
+                if ROTAS[rota] in fontes
             }
-            anteriores = set()
-            for rota, ids in ids_por_rota.items():
-                outras = set().union(*(vagas for nome, vagas in ids_por_rota.items() if nome != rota))
-                with self.subTest(recorte=indice, rota=rota):
-                    self.assertEqual(tabela[rota][indice],
-                                     (len(ids), len(ids - anteriores), len(ids - outras)))
-                anteriores.update(ids)
-            self.assertEqual(anteriores, {linha["id"] for linha in recorte})
+            for rota in ordem
+        }
+        resultado_confirmado = incidencias(ids_por_rota, RECORTES)
+        rotulos = {descricao: f"{len(ids)} {descricao}" for descricao, ids in RECORTES.items()}
+        metricas = "(visíveis / incremento / exclusivos)"
+
+        with self.subTest(cenario="rotas confirmadas"):
+            colunas = [f"{rotulo} {metricas}" for rotulo in rotulos.values()]
+            self.assertEqual(cabecalho, ["Rota", *colunas])
+            for rota, publicado in confirmadas:
+                with self.subTest(rota=rota):
+                    esperado = [recorte[rota] for recorte in resultado_confirmado.values()]
+                    self.assertEqual(publicado, esperado)
+
+        with self.subTest(cenario="vínculo da Ada confirmado"):
+            cabecalho_ada, condicional = self.ler_tabela_de_incidencias("### Cenário condicional da Ada")
+            rota_ada = "Outros ATS e portais de seleção"
+            com_ada = {**ids_por_rota, rota_ada: ids_por_rota[rota_ada] | {BLIP}}
+            resultado_ada = incidencias(com_ada, RECORTES)
+            rotas_alteradas = [
+                rota for rota in ordem
+                if any(resultado_ada[r][rota] != resultado_confirmado[r][rota] for r in RECORTES)
+            ]
+            self.assertEqual(cabecalho_ada, [
+                "Recorte com o vínculo confirmado", *(f"{rota} {metricas}" for rota in rotas_alteradas)
+            ])
+            self.assertEqual(condicional, [
+                (rotulo, [resultado_ada[descricao][rota] for rota in rotas_alteradas])
+                for descricao, rotulo in rotulos.items()
+            ])
