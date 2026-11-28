@@ -197,9 +197,25 @@ def oracoes(frases):
         yield from re.split(
             r"\s*(?:,?\s+\b(?:mas|porém|contudo|entretanto|enquanto|embora)\b\s+"
             r"|,?\s+e\s+(?=(?:o|a|os|as)\s+(?:gojob|radar|amostra|totais|"
-            r"coletor(?:es)?|blip|ada)\b))",
+            r"coletor(?:es)?|blip|ada)\b|(?:cobre|abrange|garante|mapeia|detecta|"
+            r"encontra|captura)\b))",
             frase,
         )
+
+
+def falta_reconciliacao(frase):
+    """A medição depende de casar as capturas com ofertas por ID ou edição."""
+    if not re.search(r"\b(?:capturas?|registros?|resultados do radar)\b", frase):
+        return False
+    if not re.search(r"\b(?:ids?|identificador(?:es)?|ediç(?:ão|ões))\b", frase):
+        return False
+    return bool(re.search(
+        r"\b(?:sem|falt[aâ]\w*|ausência|nenhuma|não (?:há|houve|temos)|"
+        r"até(?: que)?|enquanto não)\b[^.;]*"
+        r"\b(?:reconcili\w*|concili\w*|cruz\w*|pare\w*|"
+        r"correlacion\w*|vincul\w*|associ\w*)\b",
+        frase,
+    ))
 
 
 class AuditoriaProgramasATS(unittest.TestCase):
@@ -376,24 +392,40 @@ class AuditoriaProgramasATS(unittest.TestCase):
 
         # A comparação posterior e os canários conhecidos não dão ao radar
         # autoridade para classificar as publicações.
-        radar = r"(?:jobradar|radar(?: legado)?|classificador do legado)"
+        radar = r"\b(?:jobradar|radar(?: legado| instalado)?|classificador do legado)\b"
         base = (
             r"(?:a partir d[aeo]s?|com base n[aeo]s?|derivad[oa]s? d[aeo]s?|"
             r"basead[oa]s? n[aeo]s?|usando|segundo|conforme)\b[^.;,]*\b" + radar
         )
+        autoridade = (
+            r"\b(?:determin\w*|defin\w*|fornec\w*|gerou|geram|atribu\w*|decid\w*|"
+            r"escolh\w*|valid\w*|prevalec\w*|arbitr\w*|desempat\w*|palavra final|última palavra|"
+            r"decisão (?:final|definitiva)|oráculo)\b"
+        )
+        # As três ordens cobrem voz ativa, passiva e atribuição de autoridade
+        # ("coube ao radar a decisão", "a decisão final coube ao radar").
+        alvo = rf"\b{rotulos}\b"
+        agente = rf"\b(?:pelo|pela|ao|do|com o|a cargo do)\s+{radar}"
+        atribuido = (
+            rf"{radar}[^,.;]*?{autoridade}[^,.;]*?{alvo}"
+            rf"|{alvo}[^,.;]*?{autoridade}[^,.;]*?{agente}"
+            rf"|{autoridade}[^,.;]*?{alvo}[^,.;]*?{agente}"
+            rf"|{autoridade}[^,.;]*?{agente}[^,.;]*?{alvo}"
+            rf"|{radar}[^,.;]*?{alvo}[^,.;]*?{autoridade}"
+        )
         for oracao in oracoes(frases_markdown(self.relatorio)):
-            if re.search(rf"\b{rotulos}\b", oracao):
-                for premissa in re.finditer(base, oracao):
-                    antes = oracao[:premissa.start()]
-                    self.assertRegex(
-                        antes, r"\bnão (?:foram? )?$|\b(?:sem usar|não usamos)\s+"
-                        r"(?:o |os |as )?(?:rótulos|classificaç\w+)\s+$",
-                        oracao,
-                    )
-                self.assertNotRegex(
-                    oracao, rf"\b{radar}\b\s+(?:determin\w+|defin\w+|fornec\w+|ger\w+)"
-                    r"\s+(?:os |as )?(?:rótulos|classificaç\w+)\b",
+            if not re.search(alvo, oracao):
+                continue
+            for premissa in re.finditer(base, oracao):
+                antes = oracao[:premissa.start()]
+                self.assertRegex(
+                    antes, r"\bnão (?:foram? )?$|\b(?:sem usar|não usamos)\s+"
+                    r"(?:o |os |as )?(?:rótulos|classificaç\w+)\s+$",
+                    oracao,
                 )
+            for atribuicao in re.finditer(atribuido, oracao):
+                inicio = oracao[:atribuicao.end()]
+                self.assertRegex(inicio, r"\b(?:não|sem)\b[^,.;]*$", oracao)
 
     def test_definicoes_de_incidencia_distinguem_incremento_de_exclusividade(self):
         secao = self.secao_do_relatorio("## Retorno marginal observado")
@@ -402,9 +434,9 @@ class AuditoriaProgramasATS(unittest.TestCase):
             "visíveis": (r"\bids\b", r"\b(?:url|publicaç\w+|páginas?)\b", r"\bna rota\b"),
             "incremento": (
                 r"\bids\b",
-                r"\b(?:ausentes|fora|não (?:estavam|apareciam|presentes|observados?|vistos?))\b",
-                r"\b(?:união das|nenhuma das|qualquer das|antes nas)\s+"
-                r"(?:rotas anteriores|rotas que (?:a )?precedem)\b",
+                r"\b(?:ausentes|fora|não|ainda sem|inéditos|descont\w*|subtra\w*)\b",
+                r"\b(?:rotas? anterior(?:es)?|rotas que (?:a )?precedem|"
+                r"rotas? precedent\w*|rotas? que vieram antes)\b",
             ),
             "exclusivos": (
                 r"\bids\b",
@@ -415,10 +447,15 @@ class AuditoriaProgramasATS(unittest.TestCase):
         }
         for metrica, fatos in definicoes.items():
             with self.subTest(metrica=metrica):
+                verbo = (
+                    r"(?:é|são|conta\w*|mede\w*|representa\w*|significa\w*|"
+                    r"corresponde\w*|equivale\w*|consiste\w*|designa\w*)"
+                )
                 definicao = (
-                    rf"\b{metrica}\s+(?:é|são|conta|contam|mede|medem|representa\w*|significa\w*)\b"
+                    rf"\b{metrica}(?:\s+{verbo}\b|\s*[:=])"
                     rf"|\b(?:por {metrica} (?:entende\w*|conta\w*)|"
-                    rf"definimos {metrica} como)\b"
+                    rf"defin\w* {metrica} como)\b"
+                    rf"|\bids\b.*\b(?:compõem|formam|definem) o {metrica}\b"
                 )
                 declaracoes = [
                     oracao for oracao in oracoes_do_relatorio
@@ -428,26 +465,31 @@ class AuditoriaProgramasATS(unittest.TestCase):
                 for oracao in declaracoes:
                     for fato in fatos:
                         self.assertRegex(oracao, fato)
+                    if metrica == "incremento":
+                        # Quantum pode incrementar a primeira rota e continuar
+                        # visível em outra. Rotas posteriores não são deduzidas.
+                        filtro = re.split(r"\b(?:independentemente|mesmo que|ainda que|"
+                                          r"sejam ou não)\b", oracao, maxsplit=1)[0]
+                        self.assertNotRegex(
+                            filtro,
+                            r"\b(?:exclusiv\w*|posterior(?:es)?|subsequente\w*|"
+                            r"seguintes|demais|outras rotas|rotas que (?:a )?seguem|"
+                            r"rotas que vêm depois)\b",
+                        )
 
     def test_limites_distinguem_presenca_publica_de_afericao_operacional(self):
         frases = frases_markdown(self.relatorio)
-        listagens = r"\b(?:listagens?|endpoints?|apis?|consultas?|gets?|revalidação)\b"
+        listagens = r"\b(?:listage(?:m|ns)|endpoints?|apis?|consultas?|gets?|revalidação)\b"
         status_bloqueado = (
-            r"\b(?:blocked|bloquead\w*|invi[aá]vel|impedid\w*|sem (?:aferição|medição)|"
-            r"não (?:se )?(?:pôde|foi possível|foram? (?:medid|aferid)\w*))\b"
+            r"\b(?:blocked|bloquead\w*|invi[aá](?:vel|veis)|impedid\w*|pendent\w*|em aberto|"
+            r"sem (?:aferição|medição)|não (?:se )?(?:pôde|foi possível|"
+            r"foram? (?:medid|aferid)\w*|pod(?:e|em) ser (?:medid|aferid)\w*))\b"
         )
         sem_http = (
             r"\b(?:sem|falta de|ausência de|nenhuma)\s+respostas? http\b"
             r"|\bnão\b[^,.;]{0,45}\brespostas? http\b"
         )
-        sem_capturas = (
-            r"\b(?:sem|falta\w*|ausência|inexist\w*|nenhuma|não (?:há|houve|temos))\b"
-            r"[^.;]*\b(?:capturas?|registros?)\b"
-        )
-        conciliadas = r"\b(?:reconcili\w*|concili\w*|cruzad\w*|paread\w*)\b"
-        identificador = r"\b(?:ids?|identificadores?)\b"
-        por_id = rf"{conciliadas}[^.;]{{0,45}}{identificador}|{identificador}[^.;]{{0,45}}{conciliadas}"
-        operacao = r"\b(?:por|dos?|das?) (?:adaptador(?:es)?|coletor(?:es)?)\b"
+        operacao = r"\b(?:(?:por|d[oa]s?) (?:adaptador(?:es)?|coletor(?:es)?)|operacional)\b"
         oraculos = {
             "Greenhouse e Lever com falha de DNS": (
                 listagens, r"\bgreenhouse\b", r"\blever\b", r"\b(?:dns|resolução de nomes?)\b",
@@ -455,9 +497,6 @@ class AuditoriaProgramasATS(unittest.TestCase):
             ),
             "aferição das APIs bloqueada sem resposta HTTP": (
                 listagens, status_bloqueado, sem_http,
-            ),
-            "capturas operacionais conciliadas por ID indisponíveis": (
-                sem_capturas, por_id,
             ),
             "retorno por adaptador em aberto": (r"\b(?:retorno|rendimento)\b", operacao, status_bloqueado),
             "recall por adaptador em aberto": (r"\brecall\b", operacao, status_bloqueado),
@@ -472,93 +511,119 @@ class AuditoriaProgramasATS(unittest.TestCase):
                     any(all(re.search(sinal, frase) for sinal in sinais) for frase in frases),
                     limite,
                 )
+        self.assertTrue(
+            any(re.search(status_bloqueado, frase) and falta_reconciliacao(frase)
+                for frase in frases),
+            "O bloqueio da medição depende da ausência de capturas reconciliadas por ID ou edição",
+        )
 
         # Estados observados da medição, em qualquer seção. Referências à
         # metodologia ou à medição futura não afirmam um resultado.
-        medicao = (
-            r"\b(?:recall\b|(?:retorno|rendimento|cobertura)\b(?=[^.;]{0,45}"
-            + operacao + r")|(?:aferição|verificação|validação) ao vivo\b"
-            r"|(?:apis?|listagens?)\s+(?:de |d[ao]s? )?(?:greenhouse|lever)"
-            r"(?:\s+e\s+(?:d[ao]s? )?(?:greenhouse|lever))?\b)"
-        )
+        retorno = rf"\b(?:retorno|rendimento|cobertura)\b(?=[^.;]*{operacao})"
+        metrica = rf"(?:\brecall\b|{retorno})"
+        portal = r"\b(?:greenhouse|lever|dessas apis)\b"
         realizada = (
             r"(?:medid|aferid|comprovad|validad|confirmad|verificad|calculad|"
-            r"concluíd|demonstrad|apurad|mensurad|quantificad|bem-sucedid)[oa]s?\b"
+            r"concluíd|demonstrad|apurad|mensurad|quantificad|bem-sucedid|"
+            r"testad|exercitad)[oa]s?\b|\b(?:confiáve(?:l|is)|funciona(?:l|is)|"
+            r"operaciona(?:l|is))\b"
         )
         numero = r"(?:\d+(?:[,.]\d+)?\s*%|\d+\s*/\s*\d+\b|cem por cento\b)"
-        resultado = (
-            r"(?P<negacao>não\s+)?(?:(?:já|também)\s+)*"
-            rf"(?:(?:foi|foram|está|estão|ficou|ficaram)\s+"
-            rf"(?:(?:já|também)\s+)*{realizada}"
-            r"|(?:respondeu|responderam|retornou|retornaram)\s+(?:com\s+)?http 2\d\d\b"
-            rf"|(?:(?:atingiu|atingiram|alcançou|alcançaram|registrou|teve|chegou a|"
-            rf"é(?: de)?|foi de|ficou em|de)\s+|:\s*){numero})"
+        resultado_numerico = (
+            rf"{numero}\s+(?:de\s+)?{metrica}"
+            rf"|{metrica}[^.:;]{{0,85}}?(?::|=|\bde|\bem|\batingi\w*|"
+            rf"\balcanç\w*|\bcheg\w* a)\s*{numero}"
+            rf"|{retorno}[^.;]{{0,65}}?\b(?:de|em)\s+\d+\s+(?:ids?|vagas?|oportunidades?)\b"
         )
-        resultado_antes_do_sujeito = (
-            rf"\b(?P<negacao>não (?:se )?)?"
-            rf"(?:(?:foi|foram) {realizada}|comprov\w+|medimos|confirm\w+|valid\w+)"
-            rf"\s+(?:o |a )?(?:retorno e (?:o )?)?{medicao}"
+        resultado_observado = (
+            r"\b(?:[eé]|são|foi|foram|está|estão|ficou|ficaram|mostrou-se|mostraram-se|"
+            rf"permanece\w*)\s+(?:(?:já|também|plenamente)\s+)*(?:{realizada})"
+            r"|\b(?:respond\w*|retorn\w*)\s+(?:com\s+)?http 2\d\d\b"
+            r"|\b(?:comprovamos|medimos|aferimos|validamos|verificamos|confirmamos|"
+            r"calculamos|obteve|obtivemos|atingiu|atingiram|alcançou|alcançaram|"
+            r"registrou|demonstrou|funcionou|funcionaram)\b"
+            r"|\b(?:com sucesso|com confiabilidade|sem falhas|em produção)\b"
+            r"|\b(?:coleta|consulta) confiável\b"
         )
-        for oracao in oracoes(frases):
-            for medida in re.finditer(medicao, oracao):
-                trecho = oracao[medida.end():]
-                # Preserva o sujeito composto e o qualificador operacional.
-                trecho = re.sub(
-                    r"^(?: e (?:o )?(?:retorno|rendimento|recall))?"
-                    r"(?: (?:por|dos?|das?) (?:adaptador(?:es)?|coletor(?:es)?))?"
-                    r"(?: (?:dessas|das) apis)?\s*",
-                    "", trecho,
-                )
-                afirmacao = re.match(resultado, trecho)
-                if afirmacao:
-                    self.assertTrue(afirmacao["negacao"], oracao)
-            for afirmacao in re.finditer(resultado_antes_do_sujeito, oracao):
-                self.assertTrue(afirmacao["negacao"], oracao)
+        negado = (
+            r"\b(?:não|nunca|sem (?:evidência|prova|confirmar)|"
+            r"(?:se|quando) (?:for(?:em)?|vier(?:em) a ser)|"
+            r"ainda (?:por|a))\b[^,.;]*$"
+        )
+
+        # Na matriz, o nome dos portais pode estar só na primeira coluna.
+        _, matriz = self.ler_tabela_markdown("## Lacunas e custo de manutenção")
+        lacunas_ats = [frase for fonte, lacuna, _ in matriz if re.search(portal, fonte.casefold())
+                       for frase in frases_markdown(lacuna)]
+        contextos = [(oracao, bool(re.search(portal, oracao)))
+                     for oracao in oracoes(frases)]
+        contextos += [(oracao, True) for oracao in oracoes(lacunas_ats)]
+        for oracao, fala_dos_portais in contextos:
+            fala_de_api = fala_dos_portais and re.search(listagens, oracao)
+            fala_de_medicao = re.search(metrica, oracao) or re.search(
+                r"\b(?:aferição|verificação|validação) ao vivo\b", oracao
+            )
+            if not (fala_de_api or fala_de_medicao):
+                continue
+            for afirmacao in re.finditer(resultado_observado, oracao):
+                self.assertRegex(oracao[:afirmacao.start()], negado, oracao)
+            for afirmacao in re.finditer(resultado_numerico, oracao):
+                antes = oracao[:afirmacao.start()]
+                self.assertRegex(antes, negado, oracao)
 
     def test_conclusoes_limitam_cobertura_a_amostra(self):
         resumo = frases_markdown(self.relatorio.split("\n## ", 1)[0])
+        escopo = r"\b(?:amostra|corpus|(?:ids|casos|registros) (?:auditados|observados|examinados))\b"
         self.assertTrue(
-            any(re.search(r"\b(?:totais|resultados|contagens|incidências)\b.*\bamostra\b", frase)
+            any(re.search(r"\b(?:totais|resultados|contagens|incidências|registros|casos)\b", frase)
+                and re.search(escopo, frase)
                 for frase in resumo),
             "O resumo deve delimitar os resultados à amostra observada",
         )
 
-        percentual = r"(?:100\s*%|cem por cento)"
-        mercado = r"(?:o )?mercado(?: de (?:trabalho|vagas))?"
-        amplitude = rf"(?:integral|total|completa|{percentual})"
-        total = (
-            rf"{percentual}\s+(?:de cobertura d[eo] {mercado}|d[eo] {mercado}|"
-            r"das (?:vagas|ofertas|oportunidades))"
-            rf"|cobertura (?:(?:real )?d[eo] {mercado}\s+"
-            rf"(?:(?:é|chega a|atinge|alcança) (?:de )?)?{amplitude}"
-            rf"|{amplitude} do {mercado})"
-            rf"|(?:cobre\w*|abrange\w*|mapeia\w*)\s+(?:integralmente|por completo)\s+{mercado}"
-            r"|todo (?:o )?mercado"
-            r"|(?:cobre\w*|abrange\w*|mapeia\w*|encontra\w*|garante\w*)\s+"
-            r"todas as (?:vagas|ofertas|oportunidades)"
+        percentual = r"(?:100(?:[,.]0+)?\s*%|cem por cento)"
+        oportunidades = r"(?:vagas?|ofertas?|oportunidades?)"
+        amplitude = rf"(?:integral\w*|total\w*|complet[ao]\w*|{percentual})"
+        captacao = r"(?:cobr\w*|abrang\w*|mape\w*|encontr\w*|captur\w*|detect\w*|list\w*|monitora\w*)"
+        universo = (
+            rf"\btodo (?:o )?mercado\b|\bmercado\b[^,.;]{{0,45}}?\b(?:inteiro|integral|todo)\b"
+            rf"|\b(?:{percentual} (?:de |da[os]? )?|todas? a?s? |cada )\s*{oportunidades}\b"
+        )
+        cobertura_total = (
+            rf"(?:\bcobertura\b|\b{captacao}\b)[^,.;]{{0,65}}?\b{amplitude}(?!\w)"
+            rf"|\b{amplitude}(?!\w)[^,.;]{{0,35}}?\b(?:cobertura|mercado)\b"
+            rf"|\bmercado\b[^,.;]{{0,45}}?\b{amplitude}(?!\w)"
+            rf"|{universo}"
+        )
+        perda = (
+            r"(?:escap\w*|passa despercebid\w*|fic\w* (?:de|para) fora|"
+            r"deix\w* de (?:ser )?\w+|[ée] perdid\w*)"
+        )
+        promessa_por_ausencia = (
+            rf"\b(?:nenhuma?|zero|nem uma)\s+(?:das )?{oportunidades}\b[^,.;]{{0,60}}?\b{perda}\b"
+            rf"|\bnão\s+{perda}\s+(?:nenhuma )?{oportunidades}\b"
+            rf"|\bsem (?:perder|deixar de \w+) (?:nenhuma |uma só )?{oportunidades}\b"
         )
         nega_antes = (
-            r"\b(?:não\s+(?:(?:se )?(?:promet\w*|garant\w*|estim\w*|demonstr\w*|"
-            r"aleg\w*|afirm\w*|represent\w*|med\w*|prov\w*|cobr\w*)\s+)?"
-            r"|sem\s+(?:demonstrar|garantir|prometer|estimar|alegar|afirmar|"
-            r"(?:garantia|promessa|estimativa) de)\s+"
-            r"|não (?:(?:permitem?|se pode|é possível) (?:afirmar|concluir|demonstrar)"
-            r"|significa|implica|garant\w*) que "
-            r"(?:(?:o radar|o gojob) )?(?:(?:cobre|garante|abrange) )?)"
-            r"(?:(?:a|os|as|uma) )?$"
+            r"\b(?:não\b(?! (?:só|apenas|somente)\b)|jamais\b|é impossível\b|"
+            r"sem (?:demonstrar|garantir|prometer|estimar|alegar|afirmar|"
+            r"(?:garantia|promessa|estimativa|base) (?:de|para))\b)[^,.;]*$"
         )
         nega_depois = (
-            r"^\s+(?:não (?:é|foi|pode ser) (?:garantid|prometid|estimad|medid|"
-            r"demonstrad|comprovad)[oa]s?\b|não (?:é|constitui) (?:uma )?promessa\b)"
+            r"^[^,.;]*?\bnão (?:é|foi|pode ser|constitui) (?:garantid\w*|prometid\w*|"
+            r"estimad\w*|medid\w*|demonstrad\w*|inferid\w*|comprovad\w*|(?:uma )?promessa)\b"
         )
         for oracao in oracoes(frases_markdown(self.relatorio)):
-            for alcance in re.finditer(rf"\b(?:{total})(?!\w)", oracao):
-                antes, depois = oracao[:alcance.start()], oracao[alcance.end():]
-                na_amostra = "mercado" not in alcance[0] and re.match(
-                    r" (?:da|desta|na|nesta) amostra\b", depois
+            mercado = re.search(r"\bmercado\b", oracao)
+            for promessa in re.finditer(rf"{promessa_por_ausencia}|{cobertura_total}", oracao):
+                antes, depois = oracao[:promessa.start()], oracao[promessa.end():]
+                na_amostra = (
+                    re.search(rf"\b(?:na|no|nesta|neste|entre os)\s+{escopo}[^,]*,\s*$", antes)
+                    or re.search(rf"^[^,.;]{{0,45}}\b(?:na|no|nesta|neste|da|do|desta|deste)\s+{escopo}", depois)
                 )
                 self.assertTrue(
-                    na_amostra or re.search(nega_antes, antes) or re.match(nega_depois, depois),
+                    (na_amostra and not mercado)
+                    or re.search(nega_antes, antes) or re.match(nega_depois, depois),
                     oracao,
                 )
 
@@ -595,12 +660,14 @@ class AuditoriaProgramasATS(unittest.TestCase):
                 )
 
         somente = r"(?:apenas|só|somente|unicamente|exclusivamente)"
-        empregador = r"(?:a rota )?empregador"
+        empregador = r"(?:(?:a rota )?empregador|(?:a )?campanha própria|site do empregador)"
+        via = r"(?:rota|via|fonte|caminho|canal|meio)(?: de descoberta)?"
         exclusividade = (
-            rf"\b{somente}\s+(?:(?:na|pela|em|pelo) )?(?:rota )?empregador\b"
-            rf"|\b{empregador}\s+(?:(?:é|foi) a )?única rota\b"
+            rf"\b{somente}\s+(?:(?:na|pela|em|pelo) )?(?:rota )?{empregador}\b"
+            rf"|\b{empregador}\b[^,.;]{{0,40}}?\búnic[ao]\s+{via}\b"
+            rf"|\b(?:únic[ao]|{somente}\s+um[a]?)\s+{via}\b[^,.;]{{0,55}}?\b{empregador}\b"
             r"|\b(?:é|foi) exclusiv[ao] (?:d[aeo]|n[aeo])\b"
-            r"|\b(?:não (?:há|houve)|nenhuma)\s+(?:publicação (?:em|por) )?outra rota\b"
+            rf"|\b(?:não (?:há|houve)|nenhuma)\s+(?:publicação (?:em|por) )?outr[ao] {via}\b"
             r"|\bexclusividade\b[^,.;]{0,45}?\b(?P<negacao>não )?(?:foi|é|está)\s+confirmada\b"
         )
         for oracao in oracoes(frases_markdown(self.relatorio)):
