@@ -47,6 +47,29 @@ VIGENTES = {
 VIGENTES_FORA_DO_RECORTE = {
     NORSUL: ("RJ", "PRESENCIAL", "2027-01-18"),
 }
+# Cronogramas das campanhas TIM, Tenda e BTG, Anexo III da AgeRio e
+# prorrogação do BCB. A PRIO regular só indica o mês de encerramento.
+PRAZOS_ENCERRADOS = {
+    "tim-stem-2026": "2026-10-18",
+    "tenda-estagio-2027": "2026-11-22",
+    "btg-ferias-2027-01": "2026-08-21",
+    "agerio-2026-1-4": "2026-03-18",
+    "bcb-pepp-2026-2-rj": "2026-11-13",
+    "prio-estagio-2027": "",
+}
+# As páginas abaixo sustentam fatos que as URLs representativas das rotas
+# omitem ou apresentam em conflito. O edital Blip sustenta o prazo, e o
+# anúncio da comunidade, a abrangência do trabalho remoto.
+FONTES_COMPLEMENTARES_DOS_ROTULOS = {
+    NORSUL: {"https://norsul.gupy.io/jobs/12924593"},
+    "petros-12891329": {"https://petros.gupy.io"},
+    "icatu-2027-1": {"https://estagioicatu.99jobs.com"},
+    BLIP: {
+        "https://estagio.blip.ai/__l5e/assets-v1/e5f41a42-ce68-4ea2-97dd-23c5970bc1de/"
+        "edital-programa-estagio-tech-ai-2026.pdf",
+        "https://community.blip.ai/c/announcements/inscricoes-abertas-para-o-programa-de-estagio-tech-ai-blip-2027",
+    },
+}
 EDICOES_VERAO = {
     "prio-summer-2027", "opportunity-summer-2027", "btg-ferias-2027-01",
     "visagio-summer-2027", "moove-summer-2027", "napratica-6098153004",
@@ -411,11 +434,9 @@ class AuditoriaProgramasATS(unittest.TestCase):
             },
             "agerio-2026-1-4": {
                 "area": "TI", "geografia": "INDETERMINADA", "modalidade": "INDETERMINADA",
-                "situacao": "ENCERRADA", "prazo_inscricao": "2026-03-18",
             },
             "bcb-pepp-2026-2-rj": {
                 "tipo": "POS_GRADUACAO", "geografia": "RJ", "modalidade": "CONDICIONAL",
-                "situacao": "ENCERRADA", "prazo_inscricao": "2026-11-13",
             },
             "gaudium-12884181": {"modalidade": "REMOTA", "geografia": "INDETERMINADA"},
             "ccee-12665402": {"modalidade": "CONFLITO", "geografia": "INDETERMINADA"},
@@ -433,6 +454,23 @@ class AuditoriaProgramasATS(unittest.TestCase):
         evidencia_bcb = self.por_id["bcb-pepp-2026-2-rj"]["evidencia"]
         for fato in ("326670", "Av. Paulista", "Brasília"):
             self.assertIn(fato, evidencia_bcb)
+
+    def test_janelas_editoriais_conferem_com_os_cronogramas_por_id(self):
+        self.assertEqual(
+            {linha["id"] for linha in self.linhas if linha["situacao"] == "JANELA_VIGENTE"},
+            VIGENTES.keys() | VIGENTES_FORA_DO_RECORTE.keys(),
+        )
+        for id_vaga, prazo in PRAZOS_ENCERRADOS.items():
+            with self.subTest(id=id_vaga):
+                linha = self.por_id[id_vaga]
+                self.assertEqual((linha["situacao"], linha["prazo_inscricao"]), ("ENCERRADA", prazo))
+
+    def test_fontes_que_sustentam_rotulos_complementam_a_oferta_correta(self):
+        for id_vaga, fontes in FONTES_COMPLEMENTARES_DOS_ROTULOS.items():
+            with self.subTest(id=id_vaga):
+                links = self.por_id[id_vaga]["evidencia_complementar"].split("|")
+                identidades = {identidade_da_url(link.strip()) for link in links}
+                self.assertEqual(fontes - identidades, set(), "Fonte complementar ausente")
 
     def test_rotas_apontam_para_publicacoes_da_vaga_ou_edicao(self):
         fontes_por_id = {
