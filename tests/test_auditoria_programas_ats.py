@@ -1,12 +1,12 @@
 """Aceitação do corpus editorial da EAP 0.1.3, com corte em 26/11/2026.
 
-Na revisão editorial, ler resumo, método, matriz e conclusões mesmo com o
-gate verde. Conferir toda afirmação de cobertura contra o escopo da amostra,
-a origem da seleção e dos rótulos contra as publicações e qualquer alegação
-operacional contra respostas de listagem e capturas conciliadas por ID.
-Conferir também janelas e créditos por ID em ambos os cenários. As sondagens
-automatizam regressões de redação conhecidas. A leitura cobre formulações
-que os padrões de texto não reconhecem.
+Na revisão editorial, ler todo o relatório, incluindo as células das tabelas.
+Conferir o universo de cada afirmação de cobertura com a Issue #4. Conferir
+a origem da seleção e dos rótulos com as publicações do corte e os canários
+da linha de base. Para alegações operacionais, exigir resposta de listagem e
+capturas vinculadas por ID ou edição. Conferir janelas e créditos por ID no
+corte e no cenário condicional da Ada. A revisão deve registrar seção, alegação
+e evidência. As sondagens de prosa cobrem formulações representativas.
 """
 
 import csv
@@ -21,6 +21,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 DOCS = Path(__file__).resolve().parents[1] / "docs"
 CORTE = date(2026, 11, 26)
 BLIP = "blip-tech-ai-2027"
+NORSUL = "norsul-12924593"
 PORTAL_ADA = "https://ada.tech/talentos"
 ROTAS = {
     "Famílias do legado": "fonte_legado",
@@ -40,6 +41,12 @@ VIGENTES = {
     "petros-12891329": ("RJ", "HIBRIDA", "2026-12-02"),
     BLIP: ("REMOTO_BR", "REMOTA", "2026-11-30"),
 }
+# A versão oficial indexada da Gupy para a NORSUL (ID 12924593) registra
+# publicação em 19/11/2026, trabalho presencial no RJ e prazo em 18/01/2027.
+# A janela cobre o corte. A área de Almoxarifado exclui a vaga do recorte TI.
+VIGENTES_FORA_DO_RECORTE = {
+    NORSUL: ("RJ", "PRESENCIAL", "2027-01-18"),
+}
 EDICOES_VERAO = {
     "prio-summer-2027", "opportunity-summer-2027", "btg-ferias-2027-01",
     "visagio-summer-2027", "moove-summer-2027", "napratica-6098153004",
@@ -51,7 +58,7 @@ PUBLICACOES_VERIFICADAS = {
     "adimax-6299518": {
         "fonte_legado": "https://portal.ciee.org.br/quero-uma-vaga?codigoVaga=6299518",
     },
-    "norsul-12924593": {
+    NORSUL: {
         "fonte_legado": "https://norsul.gupy.io/jobs/12924593",
     },
     "infnet-12397235": {
@@ -162,7 +169,7 @@ NOMES_FORA_DO_PREFIXO = {
 }
 JANELA_EDITORIAL = (
     r"\b(?:janelas? (?:públicas? |editoria(?:l|is) |de inscrição )?(?:vigentes?|abertas?)"
-    r"|inscriç(?:ão|ões)\b[^.;]*?\b(?:abert[ao]s?|em andamento|disponíve(?:l|is))"
+    r"|inscriç(?:ão|ões)\b[^.;]*?\b(?:abert[ao]s?|vigentes?|em andamento|disponíve(?:l|is))"
     r"|(?:em|durante o) período de inscrição|prazos? (?:de inscrição )?vigentes?"
     r"|(?:era|foi|ainda é|seguia) possível (?:se |realizar a )?inscrev\w*"
     r"|(?:aceit|receb)\w* (?:novas )?(?:inscriç(?:ão|ões)|candidaturas?)"
@@ -193,7 +200,8 @@ QUANTIFICADOR_TOTAL = (
 )
 AMOSTRA = (
     r"(?:amostra|corpus|conjunto observado|"
-    r"páginas (?:que (?:examinamos|consultamos|observamos)|examinadas|consultadas|observadas)|"
+    r"(?:páginas|publicações|fontes) (?:que (?:examinamos|consultamos|observamos)|"
+    r"examinadas|consultadas|observadas)|"
     r"(?:ids|casos|registros) (?:auditados|observados|examinados))"
 )
 
@@ -304,6 +312,17 @@ def oracoes(frases):
         )
 
 
+def predicado_negado(texto, inicio):
+    # A negação precisa alcançar o predicado, inclusive em "não chegaram
+    # a compor". "Não só" e a negação de outro verbo não o invertem.
+    return bool(re.search(
+        r"\b(?:jamais|nunca|não)\s+"
+        r"(?:(?:mais|ainda|de fato|cheg\w* a|foram?|seriam?|"
+        r"teriam?|tinham|são|[ée]|estavam?|estão|ocorreu|aconteceu|pod\w*)\s+)*$",
+        texto[:inicio],
+    ))
+
+
 def falta_reconciliacao(frase):
     """A medição depende de casar as capturas com ofertas por ID ou edição."""
     if not re.search(r"\b(?:capturas?|registros?|resultados do radar)\b", frase):
@@ -372,8 +391,15 @@ class AuditoriaProgramasATS(unittest.TestCase):
              for linha in self.vigentes},
             VIGENTES,
         )
+        for id_vaga, (geografia, modalidade, prazo) in VIGENTES_FORA_DO_RECORTE.items():
+            with self.subTest(id=id_vaga):
+                linha = self.por_id[id_vaga]
+                self.assertEqual(
+                    (linha["situacao"], linha["geografia"], linha["modalidade"], linha["prazo_inscricao"]),
+                    ("JANELA_VIGENTE", geografia, modalidade, prazo),
+                )
         casos = {
-            "norsul-12924593": {"area": "FORA_TI"},
+            NORSUL: {"area": "FORA_TI"},
             "adimax-6299518": {"area": "FORA_TI"},
             "infnet-12397235": {
                 "tipo": "ESTAGIO", "area": "TI", "geografia": "RJ",
@@ -394,7 +420,9 @@ class AuditoriaProgramasATS(unittest.TestCase):
             "gaudium-12884181": {"modalidade": "REMOTA", "geografia": "INDETERMINADA"},
             "ccee-12665402": {"modalidade": "CONFLITO", "geografia": "INDETERMINADA"},
             "tenda-estagio-2027": {"area": "TRILHA_TI", "geografia": "FORA_ESCOPO"},
-            "sezzle-7541130003": {"situacao": "INDETERMINADA", "geografia": "REMOTO_BR"},
+            "sezzle-7541130003": {
+                "situacao": "INDETERMINADA", "geografia": "REMOTO_BR", "prazo_inscricao": "",
+            },
             "quantum-estagio-produtos": {"modalidade": "INDETERMINADA", "geografia": "RJ"},
         }
         for id_vaga, campos in casos.items():
@@ -539,7 +567,31 @@ class AuditoriaProgramasATS(unittest.TestCase):
             r"\b(?:apenas|só|somente|exclusivamente)\b[^,.;]*"
             r"\b(?:compar\w*|contraste|confront\w*|canários?|controle)\b"
         )
+        saida_do_radar = (
+            rf"\b(?:alertas?|saídas?|resultados?|banco|painel)"
+            rf"\s+(?:d[eo]|(?:gerad|emitid|exibid)[oa]s? pel[oa])\s+{radar}"
+        )
+        busca_dirigida_pelo_radar = (
+            rf"\b(?:busc\w*|procur\w*|pesquis\w*|consult\w*|chec\w*|abr[iu]\w*)\b"
+            rf"[^.;]*?\b(?:só|somente|apenas|exclusivamente|a partir d[eo]s?|com base n[eo]s?)\s+"
+            rf"(?:(?:os?|as?)?\s*{amostra}[^.;]*?)?{saida_do_radar}"
+            rf"|\bpart\w* d[eo]s?\s+{saida_do_radar}\s+para\s+"
+            r"(?:buscar|localizar|consultar|encontrar|selecionar)\b"
+        )
+        comparacao_previa = (
+            r"\b(?:comparação|confronto) com (?:o )?(?:legado|jobradar|radar)\b"
+            r"[^.;]*?\b(?P<ordem>antes) d[ae] (?:busca|seleção|coleta|rotulagem)\b"
+        )
         for oracao in oracoes(frases_markdown(self.relatorio)):
+            comparacao = re.search(comparacao_previa, oracao)
+            if comparacao:
+                self.assertTrue(predicado_negado(oracao, comparacao.start("ordem")), oracao)
+            busca_dirigida = re.search(busca_dirigida_pelo_radar, oracao)
+            if busca_dirigida:
+                self.assertTrue(
+                    predicado_negado(oracao, busca_dirigida.start()),
+                    f"Busca pública restrita à saída do JobRadar. {oracao}",
+                )
             if all(re.search(sinal, oracao) for sinal in (rf"(?:{amostra}|{alvo})", radar, origem)):
                 self.assertRegex(
                     oracao, origem_excluida,
@@ -652,8 +704,14 @@ class AuditoriaProgramasATS(unittest.TestCase):
                         for frase in frases + lacunas_ats),
                     limite,
                 )
+        paragrafos = re.split(r"\n\s*\n|\n(?=\|)", self.relatorio)
+        limites = (
+            grupo for grupo in map(frases_markdown, paragrafos)
+            if any(re.search(operacao, frase) and re.search(status_bloqueado, frase)
+                   and re.search(r"\b(?:retorno|rendimento|recall)\b", frase) for frase in grupo)
+        )
         self.assertTrue(
-            any(falta_reconciliacao(frase) for frase in frases),
+            any(falta_reconciliacao(frase) for grupo in limites for frase in grupo),
             "O bloqueio da medição depende da ausência de capturas reconciliadas por ID ou edição",
         )
 
@@ -699,6 +757,8 @@ class AuditoriaProgramasATS(unittest.TestCase):
             r"|\b(?:achou|acharam|achamos|descobriu|descobriram|descobrimos|"
             r"descoberto[sa]?|descobertas?|cobriu|cobriram|cobertos?|cobertas?|"
             r"obteve|obtiveram|obtidos?|obtidas?|encontra|captura|localiza|detecta)\b"
+            r"|\b(?:consta\w*|figur\w*|estav\w*|estão|estão registrad[oa]s?|estiveram)\s+"
+            r"(?:n[oa]s?|d[oa]s?)\s+(?:banco|painel|histórico|saída|exportação|logs?|alertas?)\b"
         )
         quantidade = (
             rf"(?<!\w){QUANTIFICADOR_TOTAL}(?!\w)|\b\d+\b"
@@ -749,10 +809,21 @@ class AuditoriaProgramasATS(unittest.TestCase):
         escopo = rf"\b{AMOSTRA}\b"
         limite = (
             r"\b(?:descrev\w*|retrat\w*|limit\w*|restrit\w*|apenas|"
-            r"somente|só|exclusivamente|circunscrit\w*|referem-se|valem)\b"
+            r"somente|só|exclusivamente|circunscrit\w*|referem-se|valem|dizem respeito)\b"
         )
         sem_extrapolacao = (
             r"\bnão (?:\w+ ){0,3}(?:estim\w*|generaliz\w*|extrapol\w*|infer\w*|descrev\w*)\b"
+        )
+        amostra_descrita = any(re.search(escopo, frase) and re.search(
+            r"\b(?:reúne|inclui|contém|compreende|composta por)\s+\d+\s+(?:registros|casos|ids)\b",
+            frase,
+        ) for frase in resumo)
+        recusa_de_promessa = (
+            r"\bnão (?:há|existe) base para (?:prometer|afirmar|estimar|garantir)\b"
+            r"[^.;]*\bcobertura\b[^.;]*\bmercado\b"
+        )
+        proporcao_delimitada = (
+            rf"\b\d+\s*%[^.;]*?\b(?:da|do) {escopo}"
         )
         self.assertTrue(
             any(re.search(escopo, frase) and (
@@ -761,13 +832,15 @@ class AuditoriaProgramasATS(unittest.TestCase):
                     r"\b(?:totais|resultados|contagens|incidências|conclusões|registros|casos|"
                     r"leitura|análise|números)\b", frase
                 ))
-            ) for frase in resumo),
+            ) for frase in resumo)
+            or (amostra_descrita and any(re.search(recusa_de_promessa, frase) for frase in resumo))
+            or any(re.search(proporcao_delimitada, frase) for frase in resumo),
             "O resumo deve delimitar os resultados à amostra observada",
         )
 
         oportunidades = (
             r"(?:vagas?|ofertas?|oportunidades?|postos|anúncios?|publicações|estágios?|"
-            r"programas? (?:de estágio|de verão)|summer jobs?)"
+            r"programas?|summer jobs?)"
         )
         amplitude = QUANTIFICADOR_TOTAL
         captacao = rf"(?:{ACHADO}|\blist(?:a|am|ou|aram|adas?|ados?|ará|arão)\b|\bgarant\w*\b)"
@@ -775,7 +848,8 @@ class AuditoriaProgramasATS(unittest.TestCase):
             r"\b(?:mercado|país|brasil(?:eir[oa]s?)?|rio de janeiro|rj|remoto(?: br)?)\b"
         )
         universo = (
-            rf"(?<!\w){amplitude}\s+(?:(?:de|do|da|das|dos|a|o|as|os)\s+)*"
+            rf"(?<!\w){amplitude}\s+(?:(?:um|uma) d[oa]s?\s+)?"
+            rf"(?:(?:de|do|da|das|dos|a|o|as|os)\s+)*"
             rf"(?:(?:novas?|abertas?|publicadas?|disponíveis)\s+)*{oportunidades}\b"
             rf"|(?<!\w){amplitude}\s+(?:d[eo]\s+|o\s+)?mercado\b"
             rf"|\bmercado\b[^,.;]*?\b(?:inteiro|integral|todo)\b"
@@ -813,14 +887,17 @@ class AuditoriaProgramasATS(unittest.TestCase):
             r"estimad\w*|medid\w*|demonstrad\w*|inferid\w*|comprovad\w*|(?:uma )?promessa)\b"
             r"|^[^,.;]*?\b(?:está|fica) fora do escopo\b"
         )
+        extrapolacao = (
+            r"\b(?:estim\w*|demonstr\w*|med(?:e|em|imos|iu|iram)|"
+            r"comprov\w*|revel\w*|quantific\w*)\b"
+            r"\s+(?:(?:a|nossa)\s+)?cobertura\s+(?:d[eo]|n[eo])\s+mercado\b"
+        )
         for oracao in oracoes(frases_markdown(self.relatorio)):
             externo = re.search(universo_externo, oracao)
-            total = re.search(cobertura_total, oracao)
-            vagas = re.search(universo, oracao)
-            perda_total = re.search(promessa_por_ausencia, oracao)
-            if vagas and not (total or externo or re.search(captacao, oracao)):
-                vagas = None
-            for promessa in filter(None, (total, vagas, perda_total)):
+            padroes = [cobertura_total, promessa_por_ausencia]
+            if externo or re.search(captacao, oracao) or re.search(cobertura_total, oracao):
+                padroes.append(universo)
+            for promessa in (m for padrao in padroes for m in re.finditer(padrao, oracao)):
                 antes, depois = oracao[:promessa.start()], oracao[promessa.end():]
                 na_amostra = (
                     re.search(
@@ -835,6 +912,8 @@ class AuditoriaProgramasATS(unittest.TestCase):
                 )
             for promessa in re.finditer(impossibilidade_de_perda, oracao):
                 self.assertRegex(oracao[:promessa.start()], nega_antes, oracao)
+            for afirmacao in re.finditer(extrapolacao, oracao):
+                self.assertRegex(oracao[:afirmacao.start()], nega_antes, oracao)
 
     def test_resumo_distingue_presenca_da_blip_de_exclusividade_da_rota(self):
         resumo = frases_markdown(self.relatorio.split("\n## ", 1)[0])
@@ -886,19 +965,38 @@ class AuditoriaProgramasATS(unittest.TestCase):
 
     def test_resumo_identifica_as_janelas_e_o_incremento_sobre_o_legado(self):
         resumo = self.relatorio.split("\n## ", 1)[0]
-        id_geografia = {oferta: fatos[0] for oferta, fatos in VIGENTES.items()}
+        janelas_confirmadas = VIGENTES | VIGENTES_FORA_DO_RECORTE
+        geografia_esperada = {(oferta, fatos[0]) for oferta, fatos in VIGENTES.items()}
+        geografia_confirmada = {(oferta, fatos[0]) for oferta, fatos in janelas_confirmadas.items()}
         fora_do_legado = VIGENTES.keys() - publicacoes_por_rota()[LEGADO]
         janelas, geografia, incrementos = set(), set(), set()
-        for oracao in oracoes(frases_markdown(resumo)):
+        corte = r"\b(?:26/11(?:/2026)?|(?:n[ao]|d[ao]|em) (?:data de )?corte|na data observada)\b"
+        oracoes_do_resumo = list(oracoes(frases_markdown(resumo)))
+        depois_do_resumo = self.relatorio[len(resumo):]
+        alegacoes_do_corte = (
+            oracao for oracao in oracoes(frases_markdown(depois_do_resumo))
+            if re.search(corte, oracao)
+        )
+        for oracao in [*oracoes_do_resumo, *alegacoes_do_corte]:
             ids = ids_mencionados(oracao)
             abertura = re.search(JANELA_EDITORIAL, oracao)
             if abertura and ids:
                 if re.search(r"\b(?:não(?! (?:só|apenas|somente)\b)|sem)\b", oracao[:abertura.end()]):
-                    self.assertFalse(ids & VIGENTES.keys(), oracao)
+                    self.assertFalse(ids & janelas_confirmadas.keys(), oracao)
                 else:
-                    self.assertLessEqual(ids, VIGENTES.keys(), oracao)
-                    janelas.update(ids)
-                    geografia.update(geografia_mencionada(oracao))
+                    self.assertLessEqual(ids, janelas_confirmadas.keys(), oracao)
+                    lugares = set(geografia_mencionada(oracao))
+                    self.assertLessEqual(lugares, geografia_confirmada, oracao)
+                    if ids & VIGENTES_FORA_DO_RECORTE.keys() and re.search(
+                        r"\b(?:recorte alvo|recorte (?:de )?ti|(?:vagas|oportunidades|estágios) de ti)\b",
+                        oracao,
+                    ):
+                        self.assertRegex(oracao, r"\b(?:fora d[eo]|excluíd\w* d[eo]|sem integrar o)\b")
+                    if oracao in oracoes_do_resumo:
+                        janelas.update(ids & VIGENTES.keys())
+                        geografia.update(lugares & geografia_esperada)
+            if oracao not in oracoes_do_resumo:
+                continue
             if ids and (
                 re.search(DIFERENCA_DO_LEGADO, oracao)
                 or (re.search(INCREMENTO_EDITORIAL, oracao) and re.search(ROTAS_LEGADAS, oracao))
@@ -907,7 +1005,7 @@ class AuditoriaProgramasATS(unittest.TestCase):
                 self.assertEqual(ids, fora_do_legado, oracao)
                 incrementos.update(ids)
         self.assertEqual(janelas, VIGENTES.keys(), "Identidades vigentes no resumo")
-        self.assertEqual(geografia, set(id_geografia.items()), "Geografia das vigentes no resumo")
+        self.assertEqual(geografia, geografia_esperada, "Geografia das vigentes no resumo")
         self.assertEqual(incrementos, fora_do_legado, "Incremento vigente sobre o legado no resumo")
 
     def test_atribuicoes_narradas_correspondem_as_rotas_por_id(self):
@@ -967,14 +1065,17 @@ class AuditoriaProgramasATS(unittest.TestCase):
                                              len(por_metrica[chave]), oracao)
                     if not ids:
                         continue
-                    if re.search(INCREMENTO_EDITORIAL, oracao) and re.search(
+                    atribuicao = re.search(
                         r"\b(?:comp[õo]\w*|consist\w*|correspond\w*|equival\w*|"
                         r"acrescent\w*|adicion\w*|creditad\w*|somou|somam|"
                         r"pertenc\w*|coube|couberam|vem|vieram|deriva\w*|"
                         r"se deve|integra\w*|incrementou|incrementaram|são|é)\b", oracao
-                    ):
-                        if re.search(r"\b(?:entre (?:as contribuições|os incrementos)|"
-                                     r"exemplo|também integra\w*)\b", oracao):
+                    )
+                    if re.search(INCREMENTO_EDITORIAL, oracao) and atribuicao:
+                        if predicado_negado(oracao, atribuicao.start()):
+                            self.assertFalse(ids & incrementais, oracao)
+                        elif re.search(r"\b(?:entre (?:as contribuições|os incrementos)|"
+                                       r"exemplo|também integra\w*)\b", oracao):
                             self.assertLessEqual(ids, incrementais, oracao)
                         else:
                             self.assertEqual(ids, incrementais, oracao)
@@ -1141,6 +1242,7 @@ class SondagensDaAuditoria(unittest.TestCase):
 
     relatorio = """# Fixture editorial sintética
 
+A amostra intencional reúne 26 registros.
 Icatu e Petros no RJ e Blip em remoto Brasil tinham janela pública vigente em 26/11.
 Apenas a Blip ficou fora das famílias do legado entre os casos vigentes.
 Os totais descrevem esta amostra e não estimam cobertura de mercado.
@@ -1207,7 +1309,9 @@ A tabela contabiliza apenas presença pública por rota na amostra manual.
         operacao = "test_limites_distinguem_presenca_publica_de_afericao_operacional"
         casos = (
             (cobertura, resumo, "O GoJob garante que toda vaga de estágio publicada no Brasil será encontrada."),
-            (cobertura, resumo, "O GoJob garante detectar 100% dos estágios e programas de verão publicados no Brasil."),
+            (cobertura, resumo, "O GoJob garante encontrar 100% dos programas publicados no Brasil."),
+            (cobertura, metodo, "O GoJob encontra qualquer um dos estágios de TI anunciados no Brasil."),
+            (cobertura, celula, "O radar encontra cada uma das vagas de verão publicadas no RJ."),
             (cobertura, resumo, "A cobertura do GoJob para vagas de estágio no Brasil é universal."),
             (cobertura, resumo, "É impossível que uma vaga de estágio publicada no Brasil deixe de aparecer no GoJob."),
             (cobertura, metodo, "Não há uma única oferta de estágio no Brasil que o GoJob não encontre."),
@@ -1219,6 +1323,10 @@ A tabela contabiliza apenas presença pública por rota na amostra manual.
             (independencia, metodo, "O JobRadar foi a única fonte da amostra."),
             (independencia, metodo, "Os rótulos tiveram como fonte principal o JobRadar."),
             (independencia, metodo, "O corpus é um recorte dos alertas do radar."),
+            (independencia, metodo, "Procuramos nas páginas públicas somente as vagas já vistas nos alertas do JobRadar."),
+            (independencia, resumo, "Pesquisamos nas páginas públicas a partir dos alertas do radar instalado."),
+            (independencia, metodo, "Partimos dos alertas do JobRadar para localizar as publicações."),
+            (independencia, metodo, "A comparação com o legado foi feita antes da seleção."),
             (independencia, metodo, "A lista de vagas do radar instalado forneceu os registros incluídos no corpus."),
             (independencia, celula, "Os IDs selecionados para o corpus provêm da saída do JobRadar."),
             (operacao, resumo, "Os coletores localizaram todos os IDs elegíveis da amostra."),
@@ -1226,6 +1334,8 @@ A tabela contabiliza apenas presença pública por rota na amostra manual.
             (operacao, metodo, "Ainda faltam capturas reconciliadas, mas o adaptador recuperou as três oportunidades vigentes."),
             (operacao, resumo, "O JobRadar já detectou Blip, Icatu e Petros no corte."),
             (operacao, resumo, "O monitor de páginas encontrou sete dos sete casos do recorte."),
+            (operacao, resumo, "As sete vagas do recorte constam do banco do JobRadar."),
+            (operacao, metodo, "Os IDs de Petros e Icatu figuram na exportação do radar."),
             (operacao, metodo, "As três vagas vigentes apareceram no painel do JobRadar."),
             (operacao, celula, "As listagens devolveram HTTP 200 e uma resposta completa."),
             (operacao, celula, "As listagens devolveram os dados solicitados."),
@@ -1237,8 +1347,43 @@ A tabela contabiliza apenas presença pública por rota na amostra manual.
                 trecho = f"{local}{contradicao} " if local == celula else f"\n\n{contradicao}\n{local}"
                 self.verificar(teste, self.trocar(local, trecho), deve_passar=False)
 
+    def test_ressalvas_preservam_a_negacao_e_o_identificador_da_publicacao(self):
+        casos = (
+            (
+                "test_conclusoes_limitam_cobertura_a_amostra",
+                "não estimam cobertura de mercado",
+                ("estimam cobertura de mercado", "demonstram a cobertura no mercado"),
+            ),
+            (
+                "test_limites_distinguem_presenca_publica_de_afericao_operacional",
+                "sem capturas do radar reconciliadas por ID",
+                ("sem capturas do radar reconciliadas pelo título",
+                 "sem capturas do radar cruzadas pelo nome da empresa"),
+            ),
+        )
+        for teste, fato, contradicoes in casos:
+            for contradicao in contradicoes:
+                with self.subTest(contradicao=contradicao):
+                    self.verificar(teste, self.trocar(fato, contradicao), deve_passar=False)
+
     def test_aceita_parafrases_que_preservam_escopo_origem_e_limites(self):
         casos = (
+            (
+                "test_conclusoes_limitam_cobertura_a_amostra",
+                "Os totais descrevem esta amostra e não estimam cobertura de mercado.",
+                "Os resultados dizem respeito às publicações consultadas. "
+                "A cobertura do mercado permanece desconhecida.",
+            ),
+            (
+                "test_conclusoes_limitam_cobertura_a_amostra",
+                "Os totais descrevem esta amostra e não estimam cobertura de mercado.",
+                "Não há base para prometer cobertura total do mercado.",
+            ),
+            (
+                "test_conclusoes_limitam_cobertura_a_amostra",
+                "Os totais descrevem esta amostra e não estimam cobertura de mercado.",
+                "100% das oportunidades do corpus têm uma identidade documentada.",
+            ),
             (
                 "test_conclusoes_limitam_cobertura_a_amostra",
                 "Os totais descrevem esta amostra e não estimam cobertura de mercado.",
@@ -1263,10 +1408,23 @@ A tabela contabiliza apenas presença pública por rota na amostra manual.
                 "O JobRadar não foi a fonte da amostra.",
             ),
             (
+                "test_rotulos_provem_das_publicacoes_e_precedem_comparacao_com_jobradar",
+                "A comparação com o legado ocorreu depois da coleta.",
+                "Não procuramos somente as vagas vistas nos alertas do JobRadar. "
+                "A comparação com o legado não ocorreu antes da seleção. "
+                "Depois da coleta, comparamos os resultados.",
+            ),
+            (
                 "test_limites_distinguem_presenca_publica_de_afericao_operacional",
                 "O retorno e o recall por adaptador também ficam `BLOCKED` sem capturas do radar reconciliadas por ID.",
                 "O retorno e o recall por adaptador seguem bloqueados. "
                 "Ainda falta cruzar as capturas do radar com os identificadores das publicações.",
+            ),
+            (
+                "test_limites_distinguem_presenca_publica_de_afericao_operacional",
+                "O retorno e o recall por adaptador também ficam `BLOCKED` sem capturas do radar reconciliadas por ID.",
+                "O retorno e o recall dos coletores seguem bloqueados até conciliar "
+                "as capturas do radar com a edição do programa.",
             ),
             (
                 "test_limites_distinguem_presenca_publica_de_afericao_operacional",
@@ -1301,33 +1459,49 @@ A tabela contabiliza apenas presença pública por rota na amostra manual.
         self.verificar(teste, self.trocar(original, invertida), deve_passar=False)
 
         ancora = "Os totais descrevem esta amostra"
-        for nome in ("NORSUL", "Sezzle", "Quantum", "PRIO verão"):
+        for nome in ("Sezzle", "Quantum", "PRIO verão"):
             for afirmacao in (
                 f"Ainda era possível se inscrever na {nome} em 26/11.",
                 f"As inscrições da {nome} estavam abertas no corte.",
                 f"A {nome} ainda estava recebendo candidaturas no corte.",
+                f"A {nome} ainda tinha inscrições vigentes em 26/11.",
             ):
-                with self.subTest(afirmacao=afirmacao):
-                    self.verificar(
-                        teste, self.trocar(ancora, f"{afirmacao} {ancora}"), deve_passar=False
-                    )
+                for local in (ancora, "### Rótulos do corpus"):
+                    with self.subTest(afirmacao=afirmacao, local=local):
+                        self.verificar(
+                            teste, self.trocar(local, f"{afirmacao}\n\n{local}"), deve_passar=False,
+                        )
 
         parafrase = "As inscrições de Icatu e Petros no Rio de Janeiro e da Blip em remoto Brasil estavam abertas"
         self.verificar(teste, self.trocar(original, parafrase), deve_passar=True)
         for ressalva in (
-            "Em 26/11, não foi possível confirmar inscrições abertas para a NORSUL.",
             "As inscrições da Sezzle não estavam comprovadamente abertas no corte.",
+            "A janela da PRIO verão esteve aberta antes do corte.",
+            "A NORSUL tinha inscrições vigentes em 26/11 para Almoxarifado.",
+            "A NORSUL tinha inscrições vigentes em 26/11 fora do recorte de TI.",
         ):
-            self.verificar(teste, self.trocar(ancora, f"{ressalva} {ancora}"), deve_passar=True)
+            local = "### Rótulos do corpus"
+            self.verificar(teste, self.trocar(local, f"{ressalva}\n\n{local}"), deve_passar=True)
+        for contradicao in (
+            "A NORSUL tinha inscrições vigentes no recorte de TI em 26/11.",
+            "A NORSUL estava entre as vagas de TI com janela vigente no corte.",
+            "As inscrições da NORSUL não estavam abertas em 26/11.",
+        ):
+            for local in (ancora, "### Rótulos do corpus"):
+                with self.subTest(contradicao=contradicao, local=local):
+                    self.verificar(teste, self.trocar(local, f"{contradicao}\n\n{local}"), deve_passar=False)
 
     def test_credito_da_rota_rejeita_ids_incorretos_com_mesma_cardinalidade(self):
         teste = "test_atribuicoes_narradas_correspondem_as_rotas_por_id"
         casos = (
             ("Quantum e a Blip compõem", "Icatu e a Blip compõem"),
             ("Quantum e a Blip compõem", "Quantum e a AgeRio compõem"),
+            ("Quantum e a Blip compõem", "Quantum e a Blip não compõem"),
+            ("Quantum e a Blip compõem", "Quantum e a Blip não chegaram a compor"),
             ("Quantum é o único caso visível", "AgeRio é o único caso visível"),
             ("já incluem Petros e Icatu", "já incluem Sezzle e Icatu"),
             ("acrescentaria a Blip antes", "acrescentaria a Quantum antes"),
+            ("acrescentaria a Blip antes", "não acrescentaria a Blip antes"),
             ("Icatu e Blip, já estariam", "Icatu e Quantum, já estariam"),
         )
         for original, alterado in casos:
@@ -1337,6 +1511,18 @@ A tabela contabiliza apenas presença pública por rota na amostra manual.
             teste, self.trocar("Quantum e a Blip compõem", "Blip e a Quantum compõem"),
             deve_passar=True,
         )
+        for ancora, ressalva in (
+            (
+                "Quantum e a Blip compõem o incremento no recorte alvo.",
+                " A Icatu não compõe o incremento do Empregador no recorte alvo.",
+            ),
+            (
+                "A rota Outros ATS e portais de seleção acrescentaria a Blip antes de Empregador.",
+                " No recorte vigente, Empregador não acrescentaria a Blip.",
+            ),
+        ):
+            with self.subTest(ressalva=ressalva):
+                self.verificar(teste, self.trocar(ancora, ancora + ressalva), deve_passar=True)
 
     def test_credito_editorial_respeita_recorte_e_cenario_por_id(self):
         teste = "test_atribuicoes_narradas_correspondem_as_rotas_por_id"
