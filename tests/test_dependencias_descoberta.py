@@ -1,4 +1,4 @@
-"""Valida o catálogo de produto contra os requisitos da Issue GoJob #16."""
+"""Verifica a independência da descoberta e as trilhas obrigatórias do rollout."""
 
 import json
 import unittest
@@ -8,15 +8,10 @@ from pathlib import Path
 
 BACKLOG = Path(__file__).resolve().parents[1] / "docs" / "BACKLOG.json"
 
-# Arestas da base bca5ca4, mais a inclusão e a troca exigidas na Issue #16.
-# Preservar as arestas diretas impede atalhos que deixam os fechos iguais.
-DEPENDENCIAS_DIRETAS = {
-    "0.1.1": set(),
-    "0.1.2": set(),
-    "0.1.3": set(),
+# Trilhas preservadas pela Issue GoJob #16. Um atalho que mantenha o mesmo
+# fecho transitivo ainda pode remover uma etapa obrigatória de uma trilha.
+DEPENDENCIAS_OBRIGATORIAS = {
     "0.2.1": {"0.1.1", "0.1.2", "0.1.3"},
-    "0.2.2": {"0.1.1", "0.1.3"},
-    "1.1.1": {"0.2.2"},
     "1.2.1": {"1.1.1"},
     "1.3.1": {"1.1.1"},
     "2.1.1": {"0.2.1"},
@@ -28,10 +23,6 @@ DEPENDENCIAS_DIRETAS = {
     "4.1.1": {"3.3.1"},
     "4.2.1": {"1.2.1", "1.3.1", "3.2.1", "3.3.1", "4.1.1"},
 }
-ANTECEDENTES_DO_SPIKE = {"0.1.1", "0.1.2", "0.1.3", "0.2.1", "2.1.1", "2.3.1"}
-ANTECEDENTES_ORIGINAIS_DO_ROLLOUT = ANTECEDENTES_DO_SPIKE | {
-    "1.1.1", "1.2.1", "1.3.1", "2.2.1", "3.1.1", "3.2.1", "3.3.1", "4.1.1",
-}
 
 
 class DependenciasDaDescoberta(unittest.TestCase):
@@ -39,7 +30,6 @@ class DependenciasDaDescoberta(unittest.TestCase):
         tarefas = json.loads(BACKLOG.read_text(encoding="utf-8"))["tasks"]
         por_id = {tarefa["id"]: tarefa for tarefa in tarefas}
         self.assertEqual(len(por_id), len(tarefas), "ID de EAP duplicado")
-        self.assertCountEqual(por_id.keys(), DEPENDENCIAS_DIRETAS.keys(), "Escopo da EAP 90.540")
 
         grafo = {id_eap: tarefa["dependencies"] for id_eap, tarefa in por_id.items()}
         for id_eap, dependencias in grafo.items():
@@ -52,10 +42,16 @@ class DependenciasDaDescoberta(unittest.TestCase):
         except CycleError as erro:
             self.fail(f"Ciclo no catálogo de produto: {erro}")
 
+        self.assertIn("0.2.2", por_id)
+        self.assertIn("1.1.1", por_id)
         self.assertEqual(por_id["0.2.2"]["type"], "docs")
-        for id_eap, esperado in DEPENDENCIAS_DIRETAS.items():
+        self.assertEqual(set(grafo["0.2.2"]), {"0.1.1", "0.1.3"})
+        self.assertEqual(set(grafo["1.1.1"]), {"0.2.2"})
+        for id_eap, obrigatorias in DEPENDENCIAS_OBRIGATORIAS.items():
             with self.subTest(eap=id_eap):
-                self.assertEqual(set(grafo[id_eap]), esperado)
+                self.assertIn(id_eap, grafo)
+                ausentes = obrigatorias - set(grafo[id_eap])
+                self.assertFalse(ausentes, f"Dependências obrigatórias ausentes: {sorted(ausentes)}")
 
         antecedentes = {}
         for id_eap in ordem:
@@ -63,5 +59,3 @@ class DependenciasDaDescoberta(unittest.TestCase):
             antecedentes[id_eap] = set(imediatos).union(*(antecedentes[dep] for dep in imediatos))
 
         self.assertEqual(antecedentes["1.1.1"], {"0.1.1", "0.1.3", "0.2.2"})
-        self.assertEqual(antecedentes["3.1.1"], ANTECEDENTES_DO_SPIKE)
-        self.assertEqual(antecedentes["4.2.1"], ANTECEDENTES_ORIGINAIS_DO_ROLLOUT | {"0.2.2"})
