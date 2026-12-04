@@ -54,12 +54,29 @@
       ]
     },
     {
+      "id": "0.2.2",
+      "title": "Defina a evolução independente da descoberta",
+      "type": "docs",
+      "goal": "Defina o design existing-first da coleta pública, normalização, deduplicação, filtros e verificação de abertura com evidências de 0.1.1 e 0.1.3. Especifique a migração isolada e reversível do JobRadar e a entrega de evidências ao executor sem depender de sessão, dados privados ou do spike Brave/PPO.",
+      "dependencies": [
+        "0.1.1",
+        "0.1.3"
+      ],
+      "acceptance": [
+        "Compare reuso, adaptação e complemento de fontes públicas com comportamento observado, manutenção, licença ou termos, riscos e lacunas rastreáveis a 0.1.1 e 0.1.3.",
+        "Defina comparação na mesma janela por fonte e ID ou edição, condições de interrupção e reversão e verificação de preservação do SQLite, dos checkpoints e do bot legado.",
+        "Documente contrato produtor-consumidor com identidade canônica e aliases, proveniência por campo, filtros configuráveis com razões por dimensão, liveness com validade e tratamento de ausência, conflito e expiração.",
+        "Especifique oráculos adversariais independentes para filtros, programas, deduplicação, falhas de fonte, recuperação em SQLite isolado e fronteira de segurança com o executor, usando corpus público e fixtures sintéticas.",
+        "Submeta a justificativa da separação a revisão independente. Bloqueie o design se um requisito obrigatório da descoberta depender de sessão, estado privado ou autorização do executor. Preserve a governança de candidatura e os gates de rollout integrados."
+      ]
+    },
+    {
       "id": "1.1.1",
       "title": "Estabeleça núcleo de coleta migrado",
       "type": "feat",
       "goal": "Implemente fontes e normalização reutilizando código testado do JobRadar, sem reescrever às cegas.",
       "dependencies": [
-        "0.2.1"
+        "0.2.2"
       ],
       "acceptance": [
         "Resultados de fontes comparados com baseline",
